@@ -21,8 +21,8 @@ classifiers = [
 dependencies = []  # zero runtime dependencies by design
 
 [project.urls]
-Homepage = "https://github.com/vinayjogani/tracewall"
-Issues = "https://github.com/vinayjogani/tracewall/issues"
+Homepage = "https://github.com/VinayJogani14/tracewall"
+Issues = "https://github.com/VinayJogani14/tracewall/issues"
 
 [project.scripts]
 tracewall = "tracewall.cli:main"

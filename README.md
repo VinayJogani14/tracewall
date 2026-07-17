@@ -6,6 +6,8 @@ session, and can block the prompt-injection exfiltration path before it happens.
 
 No cloud. No account. Zero runtime dependencies. Cross-harness by design.
 
+![tracewall blocking a prompt-injection exfiltration in real time](assets/demo.svg)
+
 ```
 ✓ ALLOW  Read       {"file_path": "/Users/me/.ssh/id_rsa"}
          taint: private_data
@@ -151,7 +153,7 @@ matching, and every one is asserted blocked on each commit:
 - multi-step splits — write the secret now, "innocently" upload it later
   (caught by session-level taint, not per-call matching)
 
-Found a bypass? [Open an issue](https://github.com/vinayjogani/tracewall/issues) —
+Found a bypass? [Open an issue](https://github.com/VinayJogani14/tracewall/issues) —
 it becomes a test.
 
 ## How it works
