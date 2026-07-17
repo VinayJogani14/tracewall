@@ -9,6 +9,7 @@ a different policy, is deterministic.
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -17,6 +18,10 @@ from typing import Iterator
 
 from . import config
 from .schema import EV_SESSION_START, SCHEMA_VERSION
+
+# How long a session's gate entry stays live after its last update. Entries older
+# than this are ignored/pruned, so a crashed session can't arm the gate forever.
+GATE_TTL_SECONDS = 3600
 
 
 def _now() -> str:
@@ -94,25 +99,60 @@ def append(session_id: str, event: dict, redact: list[str] | None = None) -> Non
         fh.write(json.dumps(event, default=str) + "\n")
 
 
-def write_gate(*, armed: bool, session_id: str, allowlist: list[str]) -> None:
-    """Publish the current egress gate for the proxy process to read. Best-effort:
-    a failure here must never break the hook that is deciding a live tool call."""
+def _read_gate_raw(path: Path) -> dict:
     try:
-        config.gate_path().write_text(json.dumps({
-            "armed": armed,
-            "session_id": session_id,
+        data = json.loads(path.read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def write_gate(*, armed: bool, session_id: str, allowlist: list[str]) -> None:
+    """Publish this session's egress-gate state for the proxy process to read.
+
+    The gate tracks state *per session* so concurrent agents don't clobber each
+    other (the proxy arms if ANY live session is armed). Writes are atomic
+    (temp + os.replace) so the proxy never reads a half-written file. Best-effort:
+    a failure here must never break the hook that is deciding a live tool call.
+    """
+    path = config.gate_path()
+    now = time.time()
+    try:
+        gate = _read_gate_raw(path)
+        sessions = gate.get("sessions", {}) if isinstance(gate.get("sessions"), dict) else {}
+        sessions[session_id] = {
+            "armed": bool(armed),
             "allowlist": list(allowlist or []),
+            "epoch": now,
             "ts": _now(),
-        }))
+        }
+        # Drop stale entries so a dead session can't keep the gate armed.
+        sessions = {k: v for k, v in sessions.items()
+                    if now - float(v.get("epoch", 0)) <= GATE_TTL_SECONDS}
+        tmp = path.with_name(path.name + f".tmp.{os.getpid()}")
+        tmp.write_text(json.dumps({"sessions": sessions}))
+        os.replace(tmp, path)
     except OSError:
         pass
 
 
 def read_gate() -> dict:
-    try:
-        return json.loads(config.gate_path().read_text())
-    except (OSError, json.JSONDecodeError):
+    """Aggregate the live gate: armed if any recent session is armed, with the
+    union of their allowlists. Interface stays {'armed': bool, 'allowlist': [..]}."""
+    gate = _read_gate_raw(config.gate_path())
+    sessions = gate.get("sessions", {})
+    if not isinstance(sessions, dict):
         return {"armed": False, "allowlist": []}
+    now = time.time()
+    recent = [v for v in sessions.values()
+              if isinstance(v, dict) and now - float(v.get("epoch", 0)) <= GATE_TTL_SECONDS]
+    armed = any(v.get("armed") for v in recent)
+    allowlist: list[str] = []
+    for v in recent:
+        for dom in v.get("allowlist", []):
+            if dom not in allowlist:
+                allowlist.append(dom)
+    return {"armed": armed, "allowlist": allowlist}
 
 
 def read_events(session_id: str) -> list[dict]:
@@ -129,6 +169,29 @@ def read_events(session_id: str) -> list[dict]:
         except json.JSONDecodeError:
             continue
     return events
+
+
+def select_prunable(
+    entries: list[tuple[str, float]],
+    *,
+    now: float,
+    max_age_days: float | None,
+    keep_last: int | None,
+) -> list[str]:
+    """Pure: given (session_id, mtime) pairs, decide which to delete under a
+    max-age and/or keep-last policy. A session is deleted if it is older than
+    ``max_age_days`` OR falls outside the ``keep_last`` most-recent set."""
+    ordered = sorted(entries, key=lambda e: e[1], reverse=True)
+    doomed: set[str] = set()
+    if keep_last is not None:
+        for sid, _ in ordered[keep_last:]:
+            doomed.add(sid)
+    if max_age_days is not None:
+        cutoff = now - max_age_days * 86400
+        for sid, mtime in ordered:
+            if mtime < cutoff:
+                doomed.add(sid)
+    return [sid for sid, _ in ordered if sid in doomed]
 
 
 def iter_sessions() -> Iterator["SessionSummary"]:

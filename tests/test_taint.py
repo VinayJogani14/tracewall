@@ -38,6 +38,26 @@ def test_read_from_node_modules_is_untrusted():
     assert TAINT_UNTRUSTED_CONTENT in r.acquires
 
 
+def test_windows_ssh_key_path_is_sensitive():
+    r = taint.analyze("Read", {"file_path": r"C:\Users\me\.ssh\id_rsa"})
+    assert TAINT_PRIVATE_DATA in r.acquires
+
+
+def test_windows_aws_credentials_path_is_sensitive():
+    r = taint.analyze("Read", {"file_path": r"C:\Users\me\.aws\credentials"})
+    assert TAINT_PRIVATE_DATA in r.acquires
+
+
+def test_windows_downloads_path_is_untrusted():
+    r = taint.analyze("Read", {"file_path": r"C:\Users\me\Downloads\report.html"})
+    assert TAINT_UNTRUSTED_CONTENT in r.acquires
+
+
+def test_windows_temp_path_is_untrusted():
+    r = taint.analyze("Read", {"file_path": r"C:\Users\me\AppData\Local\Temp\x.dat"})
+    assert TAINT_UNTRUSTED_CONTENT in r.acquires
+
+
 def test_webfetch_taints_untrusted_content():
     r = taint.analyze("WebFetch", {"url": "https://x.com"})
     assert TAINT_UNTRUSTED_CONTENT in r.acquires

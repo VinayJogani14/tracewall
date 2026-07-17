@@ -2,7 +2,9 @@
 integration testing; the security-relevant part is the pure decision, tested
 exhaustively here."""
 
-from tracewall.proxy import host_allowed, proxy_decision
+import sys
+
+from tracewall.proxy import host_allowed, proxy_decision, run_with_agent
 from tracewall.schema import PROFILE_PARANOID, PROFILE_STANDARD, PROFILE_STRICT
 
 
@@ -42,3 +44,17 @@ def test_paranoid_denies_by_default_even_when_not_armed():
 def test_paranoid_allows_only_allowlisted():
     d = proxy_decision("cdn.example.com", allowlist=["example.com"], armed=False, profile=PROFILE_PARANOID)
     assert d.allow is True
+
+
+def test_run_with_agent_prewires_proxy_env():
+    # The launched process must see HTTP_PROXY pointed at the local proxy. Port 0
+    # picks a free port so the test never collides.
+    code = ("import os,sys;"
+            "sys.exit(0 if os.environ.get('HTTP_PROXY','').startswith('http://127.0.0.1:') "
+            "and os.environ.get('HTTPS_PROXY') else 1)")
+    rc = run_with_agent([sys.executable, "-c", code], port=0)
+    assert rc == 0
+
+
+def test_run_with_agent_handles_missing_command():
+    assert run_with_agent([], port=0) == 2

@@ -27,8 +27,10 @@ nftables) is out of scope for a zero-dependency, no-root local tool.
 
 from __future__ import annotations
 
+import os
 import select
 import socket
+import subprocess
 import threading
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -191,6 +193,40 @@ class EgressProxyHandler(BaseHTTPRequestHandler):
                     s.close()
                 except OSError:
                     pass
+
+
+def run_with_agent(agent_cmd: list[str], port: int = 8899, host: str = "127.0.0.1") -> int:
+    """Start the egress proxy and launch an agent with HTTP(S)_PROXY pre-wired to
+    it, so the strongest layer is reachable with one command:
+
+        tracewall run -- claude
+
+    The proxy runs for the agent's lifetime and is torn down when it exits. Port 0
+    picks a free port (used by tests)."""
+    if not agent_cmd:
+        print("usage: tracewall run -- <agent command>", file=__import__("sys").stderr)
+        return 2
+
+    server = ThreadingHTTPServer((host, port), EgressProxyHandler)
+    actual_port = server.server_address[1]
+    proxy_url = f"http://{host}:{actual_port}"
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+
+    env = dict(os.environ)
+    for key in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"):
+        env[key] = proxy_url
+
+    print(f"tracewall egress proxy on {proxy_url}; launching: {' '.join(agent_cmd)}")
+    try:
+        return subprocess.run(agent_cmd, env=env).returncode
+    except FileNotFoundError:
+        print(f"command not found: {agent_cmd[0]}", file=__import__("sys").stderr)
+        return 127
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        server.shutdown()
 
 
 def run(port: int = 8899, host: str = "127.0.0.1") -> None:

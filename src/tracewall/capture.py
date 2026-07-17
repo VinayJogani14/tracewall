@@ -60,6 +60,31 @@ def get_text(sha: str | None) -> str | None:
         return None
 
 
+def referenced_blobs() -> set[str]:
+    """Every blob SHA referenced by any surviving session log."""
+    refs: set[str] = set()
+    for path in config.sessions_dir().glob("*.jsonl"):
+        for ev in session.read_events(path.stem):
+            for key in ("pre_blob", "post_blob", "content_blob"):
+                sha = ev.get(key)
+                if sha:
+                    refs.add(sha)
+    return refs
+
+
+def gc_blobs(referenced: set[str]) -> int:
+    """Delete blob files not in ``referenced``. Returns the count removed."""
+    removed = 0
+    for f in config.blobs_dir().iterdir():
+        if f.is_file() and f.name not in referenced:
+            try:
+                f.unlink()
+                removed += 1
+            except OSError:
+                pass
+    return removed
+
+
 def restore(session_id: str, dest_dir: str) -> list[str]:
     """Reconstruct the file environment a recorded session saw/produced into a
     fresh directory — the foundation for sandboxed re-execution (v0.4 fork).

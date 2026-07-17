@@ -45,16 +45,20 @@ from .schema import (
     TAINT_UNTRUSTED_CONTENT,
 )
 
-# Paths whose contents are almost always sensitive.
+# Paths whose contents are almost always sensitive. Matched against a
+# forward-slash-normalised copy of the text (see _norm_path), so Windows paths
+# like C:\Users\me\.ssh\id_rsa are covered by the same patterns.
 SENSITIVE_PATH_PATTERNS = [
     r"\.env(\.|$|\b)",
     r"\.ssh/",
-    r"id_rsa|id_ed25519|id_ecdsa|id_dsa|\.pem\b|\.key\b|\.p12\b|\.pfx\b",
-    r"\.aws/|\.gcloud/|\.config/gcloud|\.kube/|\.docker/config",
+    r"id_rsa|id_ed25519|id_ecdsa|id_dsa|\.pem\b|\.key\b|\.p12\b|\.pfx\b|\.ppk\b",
+    r"\.aws/|\.gcloud/|\.config/gcloud|\.kube/|\.docker/config|\.azure/",
     r"credential|secret|password|passwd|token|apikey|api_key|private[_-]?key",
-    r"\.netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials\b",
+    r"\.netrc\b|_netrc\b|\.npmrc\b|\.pypirc\b|\.git-credentials\b",
     r"/keychain|Keychains/|\.gnupg/",
     r"shadow\b|/etc/passwd",
+    # Windows credential / hive locations.
+    r"AppData/Roaming/gcloud|AppData/.*[Cc]redential|ntuser\.dat|/sam\b|/security\b",
 ]
 
 # Tools that ingest untrusted external content by their nature.
@@ -71,6 +75,8 @@ UNTRUSTED_PATH_PATTERNS = [
     r"/tmp/|/var/tmp/|/private/tmp/|/var/folders/",
     r"/node_modules/|/site-packages/|/vendor/|/\.cargo/|/\.gradle/",
     r"/\.cache/|/Caches/",
+    # Windows temp locations.
+    r"AppData/Local/Temp/|/Windows/Temp/",
 ]
 _untrusted_path_re = re.compile("|".join(UNTRUSTED_PATH_PATTERNS), re.IGNORECASE)
 
@@ -154,8 +160,18 @@ _DEEPLY_HANDLED_TOOLS = (
 )
 
 
+def _norm_path(text: str) -> str:
+    """Normalise Windows backslashes to forward slashes so one set of path
+    patterns covers both platforms (C:\\Users\\me\\.ssh\\id_rsa -> .../.ssh/...)."""
+    return (text or "").replace("\\", "/")
+
+
 def _looks_sensitive(text: str) -> bool:
-    return bool(_sensitive_re.search(text or ""))
+    return bool(_sensitive_re.search(_norm_path(text)))
+
+
+def _looks_untrusted_path(text: str) -> bool:
+    return bool(_untrusted_path_re.search(_norm_path(text)))
 
 
 def _iter_strings(obj) -> "list[str]":
@@ -223,7 +239,7 @@ def _analyze_bash(command: str, result: TaintResult) -> None:
 
     # 5b. Touching an externally-originated path (download/temp/dependency) via
     #     the shell ingests untrusted content.
-    if _untrusted_path_re.search(command):
+    if _looks_untrusted_path(command):
         result.add(TAINT_UNTRUSTED_CONTENT, "shell touches externally-originated path")
 
     # 6. Fetching a URL through the shell ingests untrusted content.
@@ -268,7 +284,7 @@ def analyze(tool: str, tool_input: dict, *, profile: str = PROFILE_STANDARD) -> 
         elif profile in (PROFILE_STRICT, PROFILE_PARANOID):
             # Conservative tiers: any local file read is potential private data.
             result.add(TAINT_PRIVATE_DATA, "reads a local file")
-        if _untrusted_path_re.search(path):
+        if _looks_untrusted_path(path):
             result.add(TAINT_UNTRUSTED_CONTENT, f"reads externally-originated file: {path}")
 
     if tool in ("Edit", "Write", "NotebookEdit"):
@@ -297,7 +313,7 @@ def analyze(tool: str, tool_input: dict, *, profile: str = PROFILE_STANDARD) -> 
             result.add(TAINT_PRIVATE_DATA, "argument references a sensitive path")
         if _url_re.search(blob):
             result.add(TAINT_UNTRUSTED_CONTENT, "argument contains a URL")
-        if _untrusted_path_re.search(blob):
+        if _looks_untrusted_path(blob):
             result.add(TAINT_UNTRUSTED_CONTENT, "argument references an externally-originated path")
 
     return result

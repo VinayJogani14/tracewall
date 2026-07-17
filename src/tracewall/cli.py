@@ -12,7 +12,10 @@
     tracewall mode [audit|enforce] # get or set enforcement mode
     tracewall profile [level]      # get or set strictness (standard/strict/paranoid)
     tracewall proxy [--port N]     # run the local egress proxy (socket-level enforcement)
+    tracewall run -- <cmd>         # launch an agent with the egress proxy pre-wired
     tracewall mcp-proxy -- <cmd>   # wrap an MCP server so its tools obey policy
+    tracewall prune [--days N]     # delete old sessions and orphaned blobs
+    tracewall doctor               # check the install is wired correctly
     tracewall status               # show config and where things live
     tracewall demo                 # run a simulated prompt-injection attack
 """
@@ -23,7 +26,13 @@ import argparse
 import json
 import sys
 
-from . import config, recorder, session, viewer
+# NOTE: keep the hook hot path (`tracewall hook`, run once per tool call) lean.
+# Only import what the decision needs at module load; heavier bits (the HTML/
+# terminal viewer) are imported lazily inside the commands that use them. The
+# per-call cost is dominated by interpreter startup; a persistent daemon would
+# remove that but is deferred (a new long-running failure surface we don't want
+# to add pre-1.0). See the roadmap.
+from . import config, recorder, session
 from .hooks import HookEvent, pretooluse_output, read_stdin
 from .policy import evaluate, load_rules
 from .schema import (
@@ -95,6 +104,8 @@ def _cmd_list(args) -> int:
 
 
 def _cmd_show(args) -> int:
+    from . import viewer
+
     events = session.read_events(args.session_id)
     if not events:
         print(f"No session '{args.session_id}'. Try `tracewall list`.", file=sys.stderr)
@@ -104,6 +115,8 @@ def _cmd_show(args) -> int:
 
 
 def _cmd_export(args) -> int:
+    from . import viewer
+
     events = session.read_events(args.session_id)
     if not events:
         print(f"No session '{args.session_id}'.", file=sys.stderr)
@@ -119,6 +132,8 @@ def _cmd_replay(args) -> int:
     """Re-evaluate every recorded call against the *current* policy, and show
     where the verdict would differ. No live tool runs — this is honest replay
     of decisions over the recorded event history."""
+    from . import viewer
+
     events = session.read_events(args.session_id)
     if not events:
         print(f"No session '{args.session_id}'.", file=sys.stderr)
@@ -306,6 +321,17 @@ def _cmd_proxy(args) -> int:
     return 0
 
 
+def _cmd_run(args) -> int:
+    """Launch an agent with the egress proxy started and HTTP(S)_PROXY pre-wired,
+    so socket-level enforcement is on without any manual env setup."""
+    from . import proxy
+
+    cmd = args.command
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    return proxy.run_with_agent(cmd, port=args.port, host=args.host)
+
+
 def _cmd_mcp_proxy(args) -> int:
     """Wrap an upstream MCP server so every tools/call passes through policy.
     Works with any MCP-speaking agent (Codex, OpenClaw, Cursor, ...)."""
@@ -315,6 +341,31 @@ def _cmd_mcp_proxy(args) -> int:
     if cmd and cmd[0] == "--":
         cmd = cmd[1:]
     return mcp_proxy.run(cmd, session_id=args.session)
+
+
+def _cmd_prune(args) -> int:
+    """Delete old sessions and garbage-collect orphaned blobs."""
+    import time
+
+    from . import capture
+
+    sd = config.sessions_dir()
+    entries = [(p.stem, p.stat().st_mtime) for p in sd.glob("*.jsonl")]
+    doomed = session.select_prunable(
+        entries, now=time.time(), max_age_days=args.days, keep_last=args.keep
+    )
+    for sid in doomed:
+        try:
+            session.log_path(sid).unlink()
+        except OSError:
+            pass
+    blobs_removed = 0
+    if not args.no_blobs:
+        blobs_removed = capture.gc_blobs(capture.referenced_blobs())
+    print(f"pruned {len(doomed)} session(s); removed {blobs_removed} orphaned blob(s)")
+    if args.days is None and args.keep is None:
+        print("(no --days/--keep given, so only orphaned blobs were collected)")
+    return 0
 
 
 def _cmd_doctor(args) -> int:
@@ -351,6 +402,7 @@ def _cmd_demo(args) -> int:
     Records into a throwaway session id so it shows up in `list`/`show`."""
     import time
 
+    from . import viewer
     from .schema import MODE_ENFORCE
 
     sid = f"demo-{int(time.time())}"
@@ -439,10 +491,22 @@ def build_parser() -> argparse.ArgumentParser:
     px.add_argument("--host", default="127.0.0.1")
     px.set_defaults(func=_cmd_proxy)
 
+    prun = sub.add_parser("run", help="launch an agent with the egress proxy pre-wired")
+    prun.add_argument("--port", type=int, default=8899)
+    prun.add_argument("--host", default="127.0.0.1")
+    prun.add_argument("command", nargs=argparse.REMAINDER, help="-- <agent command>")
+    prun.set_defaults(func=_cmd_run)
+
     pmp = sub.add_parser("mcp-proxy", help="wrap an MCP server so its tools obey policy (any harness)")
     pmp.add_argument("--session", default="mcp", help="session id to record under")
     pmp.add_argument("command", nargs=argparse.REMAINDER, help="-- <upstream MCP server command>")
     pmp.set_defaults(func=_cmd_mcp_proxy)
+
+    ppr = sub.add_parser("prune", help="delete old sessions and orphaned blobs")
+    ppr.add_argument("--days", type=float, help="delete sessions older than N days")
+    ppr.add_argument("--keep", type=int, help="keep only the N most recent sessions")
+    ppr.add_argument("--no-blobs", action="store_true", help="skip blob garbage collection")
+    ppr.set_defaults(func=_cmd_prune)
 
     sub.add_parser("status", help="show config").set_defaults(func=_cmd_status)
     sub.add_parser("doctor", help="check the install is wired correctly").set_defaults(func=_cmd_doctor)

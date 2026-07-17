@@ -3,6 +3,32 @@
 All notable changes to tracewall are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.3] — 2026-07-17
+
+Cross-platform, reachability, and housekeeping (final pre-launch pass).
+
+### Added
+- **`tracewall run -- <cmd>`** — launches an agent with the egress proxy started
+  and `HTTP(S)_PROXY` pre-wired, so socket-level enforcement is one command
+  instead of manual env setup.
+- **`tracewall prune`** (`--days` / `--keep` / `--no-blobs`) — deletes old
+  sessions and garbage-collects orphaned blobs, so storage doesn't grow forever.
+- **Known limitations** section in the README, stated plainly.
+
+### Fixed
+- **Windows path detection.** Paths are normalised (backslashes → forward
+  slashes) before matching, so `C:\Users\me\.ssh\id_rsa`, `.aws\credentials`,
+  Downloads, and `AppData\Local\Temp` are detected. Added Windows credential/hive
+  and temp locations.
+- **Concurrent-session gate.** The egress gate now tracks state per session with
+  atomic writes and a TTL; the proxy arms if *any* live session is armed, so
+  concurrent agents no longer clobber each other or leave the gate stuck.
+
+### Changed
+- Hook hot path (`tracewall hook`) trimmed to lean imports. A persistent daemon
+  to remove per-call interpreter startup is deliberately deferred (new failure
+  surface not worth adding pre-1.0).
+
 ## [0.4.2] — 2026-07-17
 
 Robustness and adoption polish (pre-launch).

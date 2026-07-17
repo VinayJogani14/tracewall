@@ -89,9 +89,17 @@ egress recognition is heuristic. The proxy is a second, independent layer:
 route the agent's HTTP(S) traffic through it and connections are judged by their
 actual destination, which no shell obfuscation can hide.
 
+The easy way is one command that starts the proxy and launches your agent with
+it pre-wired:
+
+```bash
+tracewall run -- claude          # or any agent command
+```
+
+Or run the proxy standalone and point an agent at it yourself:
+
 ```bash
 tracewall proxy --port 8899
-# then run your agent with:
 export HTTPS_PROXY=http://127.0.0.1:8899 HTTP_PROXY=http://127.0.0.1:8899
 ```
 
@@ -274,6 +282,30 @@ Claude Code ──PreToolUse──▶ tracewall hook ──▶ taint.analyze()  
 - **v0.5 — true re-execution.** Re-run a forked session against a new model or
   patched prompt *inside* the restored sandbox environment (needs per-harness
   agent integration).
+
+## Known limitations
+
+tracewall is defense-in-depth, not a guarantee. Stated plainly so you can judge
+the fit:
+
+- **The proxy only governs proxy-aware HTTP(S) clients.** Raw-socket channels
+  (`nc`, bash `/dev/tcp`), DNS exfiltration, and clients that ignore `*_PROXY`
+  are caught by the hook's pattern detection only, not the proxy. Neither layer
+  is a complete network jail; OS-level egress lockdown (pf/nftables) is out of
+  scope for a zero-dependency, no-root tool.
+- **Detection is heuristic.** It is conservative by design and will have false
+  positives at `strict`/`paranoid`, and it can miss novel obfuscation — that is
+  what the [attack corpus](tests/test_attacks.py) and your bug reports are for.
+- **MCP tool inspection is name + argument heuristics**, not per-schema
+  semantics, so a novel exfil tool with an innocuous name and opaque arguments
+  can slip.
+- **One hook process per tool call** (~tens of ms). Fine interactively;
+  a persistent daemon for high-throughput autonomous loops is future work.
+- **Windows path detection** covers the common credential and temp locations but
+  is less battle-tested than on macOS/Linux.
+
+Found a gap in something we *do* claim to enforce? That's a bug — please
+[report it](https://github.com/VinayJogani14/tracewall/issues).
 
 ## Design notes / prior art
 
