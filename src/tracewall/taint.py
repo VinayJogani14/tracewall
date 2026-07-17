@@ -145,8 +145,31 @@ class TaintResult:
         self.reasons.append(reason)
 
 
+# Tools whose inputs we model precisely above; everything else gets the generic
+# argument scan (URLs / sensitive paths) at the end of analyze().
+_DEEPLY_HANDLED_TOOLS = (
+    FILE_READ_TOOLS
+    | UNTRUSTED_CONTENT_TOOLS
+    | {"Bash", "Edit", "Write", "NotebookEdit"}
+)
+
+
 def _looks_sensitive(text: str) -> bool:
     return bool(_sensitive_re.search(text or ""))
+
+
+def _iter_strings(obj) -> "list[str]":
+    """Flatten every string value in a nested tool-input structure."""
+    out: list[str] = []
+    if isinstance(obj, str):
+        out.append(obj)
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            out.extend(_iter_strings(v))
+    elif isinstance(obj, list):
+        for v in obj:
+            out.extend(_iter_strings(v))
+    return out
 
 
 def _tokenize(command: str) -> list[str]:
@@ -263,5 +286,18 @@ def analyze(tool: str, tool_input: dict, *, profile: str = PROFILE_STANDARD) -> 
     segments = {s for s in re.split(r"[^a-z0-9]+", tool.lower()) if s}
     if segments & EGRESS_NAME_TOKENS:
         result.mark_egress(f"tool name implies external comms: {tool}")
+
+    # Argument inspection for tools we don't otherwise model (MCP tools, custom
+    # tools). Name-based egress alone is coarse, so also look at what the call is
+    # *carrying*: a sensitive path in the arguments is private data, a URL is
+    # untrusted content. Heuristic, not a full schema parse.
+    if tool not in _DEEPLY_HANDLED_TOOLS:
+        blob = " ".join(_iter_strings(tool_input))
+        if _looks_sensitive(blob):
+            result.add(TAINT_PRIVATE_DATA, "argument references a sensitive path")
+        if _url_re.search(blob):
+            result.add(TAINT_UNTRUSTED_CONTENT, "argument contains a URL")
+        if _untrusted_path_re.search(blob):
+            result.add(TAINT_UNTRUSTED_CONTENT, "argument references an externally-originated path")
 
     return result

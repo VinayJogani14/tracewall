@@ -317,6 +317,24 @@ def _cmd_mcp_proxy(args) -> int:
     return mcp_proxy.run(cmd, session_id=args.session)
 
 
+def _cmd_doctor(args) -> int:
+    """Check that tracewall is installed and actually wired to run."""
+    from .install import doctor
+
+    checks = doctor()
+    all_ok = True
+    for c in checks:
+        mark = "✓" if c["ok"] else "✗"
+        if not c["ok"]:
+            all_ok = False
+        print(f"  {mark} {c['name']:<24} {c['detail']}")
+    if all_ok:
+        print("\nAll good. tracewall is installed and wired to run.")
+        return 0
+    print("\nSome checks failed. See details above; `tracewall install` fixes most wiring issues.")
+    return 1
+
+
 def _cmd_status(args) -> int:
     cfg = config.Config.load()
     print(f"home:            {config.home()}")
@@ -427,6 +445,7 @@ def build_parser() -> argparse.ArgumentParser:
     pmp.set_defaults(func=_cmd_mcp_proxy)
 
     sub.add_parser("status", help="show config").set_defaults(func=_cmd_status)
+    sub.add_parser("doctor", help="check the install is wired correctly").set_defaults(func=_cmd_doctor)
     sub.add_parser("demo", help="simulate a prompt-injection attack").set_defaults(func=_cmd_demo)
     return p
 

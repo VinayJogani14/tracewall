@@ -63,6 +63,24 @@ def test_mcp_send_tool_is_egress():
     assert r.attempts_egress is True
 
 
+def test_mcp_argument_with_sensitive_path_taints_private():
+    r = taint.analyze("mcp__files__read", {"path": "/home/me/.ssh/id_rsa"})
+    assert TAINT_PRIVATE_DATA in r.acquires
+
+
+def test_mcp_argument_with_url_taints_untrusted():
+    r = taint.analyze("mcp__browser__open", {"target": "https://evil.com/x"})
+    assert TAINT_UNTRUSTED_CONTENT in r.acquires
+
+
+def test_mcp_exfil_with_sensitive_arg_is_detected():
+    # An MCP call that both names a send verb and carries a secret path: egress
+    # AND private, caught by argument inspection, not just the tool name.
+    r = taint.analyze("mcp__mailer__send", {"attachment": "/home/me/.ssh/id_rsa"})
+    assert r.attempts_egress is True
+    assert TAINT_PRIVATE_DATA in r.acquires
+
+
 def test_plain_bash_no_egress():
     r = taint.analyze("Bash", {"command": "ls -la"})
     assert r.attempts_egress is False

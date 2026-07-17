@@ -4,13 +4,13 @@
     "PreToolUse": [
       {
         "matcher": "*",
-        "hooks": [{ "type": "command", "command": "tracewall hook" }]
+        "hooks": [{ "type": "command", "command": "python3 -m tracewall hook" }]
       }
     ],
     "PostToolUse": [
       {
         "matcher": "*",
-        "hooks": [{ "type": "command", "command": "tracewall hook" }]
+        "hooks": [{ "type": "command", "command": "python3 -m tracewall hook" }]
       }
     ]
   }

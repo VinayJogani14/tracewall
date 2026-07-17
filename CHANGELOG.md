@@ -3,6 +3,27 @@
 All notable changes to tracewall are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.2] — 2026-07-17
+
+Robustness and adoption polish (pre-launch).
+
+### Added
+- **`tracewall doctor`** — diagnoses the install: package importable, `tracewall`
+  on PATH, hook wired for PreToolUse/PostToolUse, config valid, storage writable.
+  Answers "is it even running?" in one command.
+- **MCP/generic argument inspection** — for tools we don't model precisely (MCP,
+  custom), arguments are now scanned for URLs (untrusted) and sensitive /
+  external-origin paths (private), not just the tool name. Scope documented in
+  the README.
+- A **real sample session** in the README (`examples/sample-session.jsonl`)
+  showing normal work flowing through untouched and only the exfil blocked.
+
+### Fixed
+- **Hook resolves regardless of PATH.** `tracewall install` now writes the hook
+  as `<absolute python> -m tracewall hook` instead of a bare `tracewall`, so it
+  runs even when the console script isn't on Claude Code's PATH (venv/pipx/
+  Framework installs). Idempotency now matches either form.
+
 ## [0.4.1] — 2026-07-17
 
 Detection accuracy: close a real bypass and cut default false positives.
