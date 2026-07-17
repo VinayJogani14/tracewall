@@ -1,5 +1,11 @@
 # 🛡 tracewall
 
+[![CI](https://github.com/VinayJogani14/tracewall/actions/workflows/ci.yml/badge.svg)](https://github.com/VinayJogani14/tracewall/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/tracewall.svg)](https://pypi.org/project/tracewall/)
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Dependencies: zero](https://img.shields.io/badge/dependencies-zero-brightgreen.svg)](pyproject.toml)
+
 **A flight recorder and firewall for AI agents.** One local tool that records every
 tool call your agent makes, tracks *lethal-trifecta* taint across the whole
 session, and can block the prompt-injection exfiltration path before it happens.
