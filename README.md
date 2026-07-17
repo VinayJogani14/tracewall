@@ -64,11 +64,16 @@ tracewall mode enforce
 Enforcement has three profiles. Pick the one that matches how much you trust the
 agents you run — the default blocks almost nothing you didn't mean to.
 
-| Profile | What it blocks | For |
-|---|---|---|
-| `standard` *(default)* | Only the full lethal trifecta (private + untrusted + egress). Near-zero false positives. | Everyday interactive use. |
-| `strict` | Also blocks a single call that ships a secret straight off the machine, and private-data egress after any untrusted exposure. | Agents that touch the web and your files. |
-| `paranoid` | Also blocks **any** egress once the session has read private data at all. | Shell-access agents run unattended. |
+| Profile | What counts as "private data" | What it blocks | For |
+|---|---|---|---|
+| `standard` *(default)* | Only reads of **sensitive** paths (keys, `.env`, credentials, …). Reading your own project source does not arm the trifecta. | The full lethal trifecta (private + untrusted + egress). Near-zero false positives. | Everyday interactive use. |
+| `strict` | **Any** file read. | Also a single call that ships a secret straight off the machine, and private-data egress after any untrusted exposure. | Agents that touch the web and your files. |
+| `paranoid` | **Any** file read. | Also **any** egress once the session has read private data at all. | Shell-access agents run unattended. |
+
+Untrusted content is detected the same at every profile: `WebFetch`/`WebSearch`,
+shell URL fetches, **and reading a file from an external-origin location**
+(downloads, temp dirs, `node_modules`/dependencies) — so the trifecta can't be
+completed by sneaking untrusted content in through a file read.
 
 ```bash
 tracewall profile strict      # get/set the level

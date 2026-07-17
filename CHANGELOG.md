@@ -3,6 +3,23 @@
 All notable changes to tracewall are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.1] — 2026-07-17
+
+Detection accuracy: close a real bypass and cut default false positives.
+
+### Fixed
+- **Trifecta-via-file-read bypass.** Reading a file from an external-origin
+  location (downloads, temp dirs, `node_modules`/dependencies, caches) now taints
+  `untrusted_content`. Previously the trifecta could be completed by ingesting
+  injected content through a file read instead of `WebFetch`, and go undetected.
+
+### Changed
+- **`private_data` tainting is now profile-aware.** Under `standard` (default)
+  only reads of sensitive paths taint `private_data`; reading ordinary project
+  files no longer arms the trifecta, sharply cutting false positives that would
+  otherwise push users to disable enforcement. `strict`/`paranoid` keep the
+  conservative "any file read is private" behaviour.
+
 ## [0.4.0] — 2026-07-17
 
 Diff & fork. Re-run a recorded session under a different policy and compare.

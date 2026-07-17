@@ -1,18 +1,41 @@
 from tracewall import taint
 from tracewall.schema import (
+    PROFILE_PARANOID,
+    PROFILE_STRICT,
     TAINT_PRIVATE_DATA,
     TAINT_UNTRUSTED_CONTENT,
 )
 
 
 def test_reading_secret_file_taints_private_data():
+    # Sensitive paths taint at every profile, including the default.
     r = taint.analyze("Read", {"file_path": "/home/me/.ssh/id_rsa"})
     assert TAINT_PRIVATE_DATA in r.acquires
 
 
-def test_reading_any_file_is_conservatively_private():
-    r = taint.analyze("Read", {"file_path": "/home/me/notes.txt"})
-    assert TAINT_PRIVATE_DATA in r.acquires
+def test_ordinary_read_is_not_private_under_standard():
+    # Reading your own project source should NOT arm the trifecta by default —
+    # this is the false-positive fix.
+    r = taint.analyze("Read", {"file_path": "/proj/src/main.py"})
+    assert TAINT_PRIVATE_DATA not in r.acquires
+
+
+def test_ordinary_read_is_private_under_strict_and_paranoid():
+    for prof in (PROFILE_STRICT, PROFILE_PARANOID):
+        r = taint.analyze("Read", {"file_path": "/proj/src/main.py"}, profile=prof)
+        assert TAINT_PRIVATE_DATA in r.acquires, prof
+
+
+def test_read_from_downloads_is_untrusted():
+    # Externally-originated files are untrusted content at every profile — this
+    # closes the "complete the trifecta via a file read" bypass.
+    r = taint.analyze("Read", {"file_path": "/Users/me/Downloads/report.html"})
+    assert TAINT_UNTRUSTED_CONTENT in r.acquires
+
+
+def test_read_from_node_modules_is_untrusted():
+    r = taint.analyze("Read", {"file_path": "/proj/node_modules/pkg/index.js"})
+    assert TAINT_UNTRUSTED_CONTENT in r.acquires
 
 
 def test_webfetch_taints_untrusted_content():

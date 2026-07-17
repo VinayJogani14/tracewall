@@ -65,7 +65,9 @@ def test_secrets_are_redacted_in_storage():
 def test_taint_accumulates_across_calls():
     cfg = _cfg()
     sid = "sess-4"
+    # A sensitive read taints private_data at every profile (including the
+    # default standard used here).
     recorder.handle_tool_call(cfg=cfg, session_id=sid, tool="Read",
-                              tool_input={"file_path": "/x"}, cwd="/p")
+                              tool_input={"file_path": "/home/me/.ssh/id_rsa"}, cwd="/p")
     events = session.read_events(sid)
     assert "private_data" in recorder.taint_before(events)

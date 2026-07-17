@@ -133,7 +133,7 @@ def _cmd_replay(args) -> int:
             continue
         tool = ev.get("tool", "unknown")
         tool_input = ev.get("input", {})
-        ct = analyze(tool, tool_input)
+        ct = analyze(tool, tool_input, profile=cfg.profile)
         raw = json.dumps(tool_input, default=str)
         decision = evaluate(
             tool=tool,

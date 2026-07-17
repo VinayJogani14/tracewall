@@ -60,7 +60,7 @@ def handle_tool_call(
         session.append(session_id, {"event": EV_SESSION_START, "cwd": cwd})
 
     before = taint_before(prior)
-    call_taint = taint.analyze(tool, tool_input)
+    call_taint = taint.analyze(tool, tool_input, profile=cfg.profile)
 
     # Publish the egress gate for the (separate) proxy process: the session is
     # 'armed' once it holds both private data and untrusted content — the live

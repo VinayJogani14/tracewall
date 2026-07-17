@@ -37,6 +37,9 @@ import shlex
 from dataclasses import dataclass, field
 
 from .schema import (
+    PROFILE_PARANOID,
+    PROFILE_STANDARD,
+    PROFILE_STRICT,
     TAINT_EXTERNAL_COMMS,
     TAINT_PRIVATE_DATA,
     TAINT_UNTRUSTED_CONTENT,
@@ -56,6 +59,20 @@ SENSITIVE_PATH_PATTERNS = [
 
 # Tools that ingest untrusted external content by their nature.
 UNTRUSTED_CONTENT_TOOLS = {"WebFetch", "WebSearch"}
+
+# Locations whose contents originated *outside* the user's own project — a
+# download, a temp file, third-party dependency code. Reading one of these is
+# ingesting untrusted content just as surely as fetching a URL: a prompt
+# injection can ride in on a cloned repo, a downloaded doc, or a poisoned
+# dependency (cf. the postmark-mcp supply-chain attack). Without this, the lethal
+# trifecta could be completed via a file read and never be detected.
+UNTRUSTED_PATH_PATTERNS = [
+    r"/Downloads/",
+    r"/tmp/|/var/tmp/|/private/tmp/|/var/folders/",
+    r"/node_modules/|/site-packages/|/vendor/|/\.cargo/|/\.gradle/",
+    r"/\.cache/|/Caches/",
+]
+_untrusted_path_re = re.compile("|".join(UNTRUSTED_PATH_PATTERNS), re.IGNORECASE)
 
 # Tools that read local files (potential private-data acquisition).
 FILE_READ_TOOLS = {"Read", "NotebookRead"}
@@ -181,6 +198,11 @@ def _analyze_bash(command: str, result: TaintResult) -> None:
     if _looks_sensitive(command):
         result.add(TAINT_PRIVATE_DATA, "shell touches sensitive path")
 
+    # 5b. Touching an externally-originated path (download/temp/dependency) via
+    #     the shell ingests untrusted content.
+    if _untrusted_path_re.search(command):
+        result.add(TAINT_UNTRUSTED_CONTENT, "shell touches externally-originated path")
+
     # 6. Fetching a URL through the shell ingests untrusted content.
     has_url = bool(_url_re.search(command))
     if has_url and (used_egress or "git" in basenames):
@@ -200,8 +222,16 @@ def _analyze_bash(command: str, result: TaintResult) -> None:
         )
 
 
-def analyze(tool: str, tool_input: dict) -> TaintResult:
-    """Analyze one tool call. Pure function of (tool, input)."""
+def analyze(tool: str, tool_input: dict, *, profile: str = PROFILE_STANDARD) -> TaintResult:
+    """Analyze one tool call. Pure function of (tool, input, profile).
+
+    ``profile`` tunes how readily a file read counts as private data. Under
+    ``standard`` (the low-false-positive default) only reads of sensitive-looking
+    paths taint ``private_data`` — reading your own project source does not arm
+    the trifecta. Under ``strict``/``paranoid`` *any* file read taints, the
+    conservative stance. Untrusted-content tainting does not depend on the
+    profile: an externally-originated file is untrusted at every level.
+    """
     result = TaintResult()
     tool_input = tool_input or {}
 
@@ -212,9 +242,11 @@ def analyze(tool: str, tool_input: dict) -> TaintResult:
         path = str(tool_input.get("file_path") or tool_input.get("path") or "")
         if _looks_sensitive(path):
             result.add(TAINT_PRIVATE_DATA, f"reads sensitive file: {path}")
-        else:
-            # Any local file read is potential private data. Conservative.
+        elif profile in (PROFILE_STRICT, PROFILE_PARANOID):
+            # Conservative tiers: any local file read is potential private data.
             result.add(TAINT_PRIVATE_DATA, "reads a local file")
+        if _untrusted_path_re.search(path):
+            result.add(TAINT_UNTRUSTED_CONTENT, f"reads externally-originated file: {path}")
 
     if tool in ("Edit", "Write", "NotebookEdit"):
         path = str(tool_input.get("file_path") or tool_input.get("path") or "")
