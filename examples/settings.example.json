@@ -1,0 +1,17 @@
+{
+  "_comment": "Example ~/.claude/settings.json fragment. `tracewall install` adds this for you and preserves your existing hooks. Shown here so you can see exactly what it does.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [{ "type": "command", "command": "tracewall hook" }]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [{ "type": "command", "command": "tracewall hook" }]
+      }
+    ]
+  }
+}

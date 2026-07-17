@@ -1,0 +1,34 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tracewall"
+version = "0.1.0"
+description = "Flight recorder and firewall for AI agents — record every tool call, track lethal-trifecta taint, block prompt-injection exfiltration."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Vinay Jogani" }]
+keywords = ["ai", "agents", "security", "firewall", "claude-code", "prompt-injection", "observability"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Security",
+]
+dependencies = []  # zero runtime dependencies by design
+
+[project.urls]
+Homepage = "https://github.com/vinayjogani/tracewall"
+Issues = "https://github.com/vinayjogani/tracewall/issues"
+
+[project.scripts]
+tracewall = "tracewall.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tracewall"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

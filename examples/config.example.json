@@ -1,0 +1,11 @@
+{
+  "_comment": "Example ~/.tracewall/config.json. Optional — sensible defaults apply if absent.",
+  "mode": "audit",
+  "egress_allowlist": ["telemetry.internal.corp", "api.github.com"],
+  "rules": [
+    { "name": "no-rm-rf", "tool": "Bash", "pattern": "rm\\s+-rf\\s+/" },
+    { "name": "no-curl-pipe-bash", "tool": "Bash", "pattern": "curl.*\\|\\s*(ba)?sh" },
+    { "name": "block-webfetch", "tool": "WebFetch", "action": "deny" }
+  ],
+  "redact": ["password", "api_key", "apikey", "secret", "token", "authorization"]
+}
