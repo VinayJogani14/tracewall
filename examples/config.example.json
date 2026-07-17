@@ -1,6 +1,11 @@
 {
   "_comment": "Example ~/.tracewall/config.json. Optional — sensible defaults apply if absent.",
+  "_mode": "audit = record + warn only; enforce = actually block denials.",
   "mode": "audit",
+  "_profile": "standard = block only the full lethal trifecta; strict = also block one-shot secret uploads + private-data egress after untrusted; paranoid = block any egress once private data is read.",
+  "profile": "standard",
+  "_capture": "snapshot file contents / response bodies (scrubbed) so sessions can be diffed. Set false to disable.",
+  "capture": true,
   "egress_allowlist": ["telemetry.internal.corp", "api.github.com"],
   "rules": [
     { "name": "no-rm-rf", "tool": "Bash", "pattern": "rm\\s+-rf\\s+/" },
