@@ -1,0 +1,54 @@
+# Changelog
+
+All notable changes to tracewall are documented here. This project adheres to
+[Semantic Versioning](https://semver.org/).
+
+## [0.2.0] — 2026-07-17
+
+Production hardening plus the two enforcement/replay layers from the roadmap: a
+socket-level egress proxy and environment capture.
+
+### Added — enforcement & replay
+- **Local egress proxy** (`tracewall proxy`) — a forward proxy the agent's
+  HTTP(S) clients route through, judging connections by their actual TCP
+  destination rather than the command text. In `paranoid` profile it is
+  deny-by-default (only allowlisted hosts reachable); otherwise it blocks
+  non-allowlisted egress during the live trifecta window. Complements, does not
+  replace, the hook's pattern detection; scope and limits documented in the
+  module and README.
+- **Environment capture** — a content-addressed blob store snapshots file
+  pre/post images and response bodies (scrubbed, deduped) so a session can be
+  diffed and, later, re-executed. New `tracewall diff <id>` reconstructs the
+  file changes an agent made. Toggle with `capture` in config.
+
+### Added — hardening
+- **Strictness profiles** (`standard` / `strict` / `paranoid`) selectable with
+  `tracewall profile <level>`. `standard` (default) blocks only the full lethal
+  trifecta; `strict` also blocks one-shot secret uploads and private-data egress
+  after untrusted exposure; `paranoid` blocks any egress once private data is
+  read.
+- **Adversarial attack corpus** (`tests/test_attacks.py`) — 25+ exfiltration
+  bypasses asserted blocked on every commit.
+- **Value-level secret redaction** — PEM key bodies, AWS/GitHub/Slack/OpenAI
+  tokens, JWTs, and bearer headers are scrubbed from recorded strings (not just
+  secret-named keys), and oversized strings are truncated, so shared sessions
+  cannot leak credentials.
+
+### Changed
+- **Hardened egress detection** in `taint.py`: shell-escape/quote normalisation
+  (`cur\l`, `c""url`), interpreter network clients (python/perl/ruby/node/php),
+  bash `/dev/tcp` raw sockets, DNS tools (`dig`/`nslookup`/`host`), and
+  encode-then-send pipelines. MCP tool-name matching now uses name segments so
+  data tools like `mcp__postgres__query` are not misread as a "post".
+- A single call that both reads a secret and sends it is flagged as carrying
+  sensitive data, enabling one-shot-exfil blocking under strict/paranoid.
+
+### Fixed
+- URL detection no longer treats bare hosts in `scp`/`ssh` targets as content
+  ingestion, which had blurred the boundary between profiles.
+
+## [0.1.0]
+
+Initial release: append-only session recorder, lethal-trifecta taint tracking,
+deterministic policy engine, Claude Code hook integration, terminal + HTML
+viewers, decision-level replay, and `tracewall install`.

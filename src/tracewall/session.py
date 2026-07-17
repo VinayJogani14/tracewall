@@ -9,6 +9,7 @@ a different policy, is deterministic.
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,8 +23,44 @@ def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "Z"
 
 
+# Secret *values* to scrub from any recorded string, regardless of the key they
+# sit under. Sessions get shared (the HTML viewer is a distribution feature), so
+# a recorded key or token must never survive to disk. Patterns are ordered from
+# most specific to least; each match is replaced with a typed placeholder.
+_VALUE_PATTERNS = [
+    # PEM private-key blocks (ssh/tls) -- collapse the whole armored body.
+    (re.compile(r"-----BEGIN[^-]*PRIVATE KEY-----.*?-----END[^-]*PRIVATE KEY-----", re.DOTALL), "<redacted:private-key>"),
+    (re.compile(r"-----BEGIN OPENSSH PRIVATE KEY-----.*?-----END OPENSSH PRIVATE KEY-----", re.DOTALL), "<redacted:private-key>"),
+    # Provider tokens with recognisable prefixes.
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "<redacted:aws-key-id>"),
+    (re.compile(r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}\b"), "<redacted:api-key>"),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"), "<redacted:github-token>"),
+    (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"), "<redacted:slack-token>"),
+    (re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"), "<redacted:google-key>"),
+    # JWTs (three base64url segments).
+    (re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b"), "<redacted:jwt>"),
+    # Bearer / Authorization header values.
+    (re.compile(r"(?i)\b(bearer|token|authorization)\s+[A-Za-z0-9._~+/=-]{12,}"), r"\1 <redacted>"),
+]
+
+# Max characters we keep for any single recorded string. File reads and tool
+# outputs can be huge and may embed secrets we do not pattern-match; truncating
+# caps the blast radius of a shared session.
+_MAX_STR = 4000
+
+
+def _scrub_value(s: str) -> str:
+    for pat, repl in _VALUE_PATTERNS:
+        s = pat.sub(repl, s)
+    if len(s) > _MAX_STR:
+        s = s[:_MAX_STR] + f"... <truncated {len(s) - _MAX_STR} chars>"
+    return s
+
+
 def _redact(obj, needles: list[str]):
-    """Recursively blank out values whose keys look secret. Best-effort."""
+    """Recursively redact recorded data. Two layers: blank values whose *key*
+    looks secret, and scrub secret-looking *values* (keys, tokens, PEM blocks)
+    out of every string so a shared session never leaks credentials."""
     if isinstance(obj, dict):
         out = {}
         for k, v in obj.items():
@@ -34,6 +71,8 @@ def _redact(obj, needles: list[str]):
         return out
     if isinstance(obj, list):
         return [_redact(v, needles) for v in obj]
+    if isinstance(obj, str):
+        return _scrub_value(obj)
     return obj
 
 
@@ -53,6 +92,27 @@ def append(session_id: str, event: dict, redact: list[str] | None = None) -> Non
     path = log_path(session_id)
     with path.open("a") as fh:
         fh.write(json.dumps(event, default=str) + "\n")
+
+
+def write_gate(*, armed: bool, session_id: str, allowlist: list[str]) -> None:
+    """Publish the current egress gate for the proxy process to read. Best-effort:
+    a failure here must never break the hook that is deciding a live tool call."""
+    try:
+        config.gate_path().write_text(json.dumps({
+            "armed": armed,
+            "session_id": session_id,
+            "allowlist": list(allowlist or []),
+            "ts": _now(),
+        }))
+    except OSError:
+        pass
+
+
+def read_gate() -> dict:
+    try:
+        return json.loads(config.gate_path().read_text())
+    except (OSError, json.JSONDecodeError):
+        return {"armed": False, "allowlist": []}
 
 
 def read_events(session_id: str) -> list[dict]:

@@ -6,7 +6,10 @@
     tracewall show <id>            # render a session in the terminal
     tracewall export <id> [-o f]   # export a session to self-contained HTML
     tracewall replay <id>          # re-evaluate a session against current policy
+    tracewall diff <id>            # show file changes the agent made (captured images)
     tracewall mode [audit|enforce] # get or set enforcement mode
+    tracewall profile [level]      # get or set strictness (standard/strict/paranoid)
+    tracewall proxy [--port N]     # run the local egress proxy (socket-level enforcement)
     tracewall status               # show config and where things live
     tracewall demo                 # run a simulated prompt-injection attack
 """
@@ -23,6 +26,7 @@ from .policy import evaluate, load_rules
 from .schema import (
     DECISION_DENY,
     EV_TOOL_CALL,
+    EV_TOOL_RESULT,
     MODE_AUDIT,
     MODE_ENFORCE,
 )
@@ -40,7 +44,12 @@ def _cmd_hook(args) -> int:
 
     if ev.kind == "PostToolUse":
         recorder.handle_tool_result(
-            cfg=cfg, session_id=ev.session_id, tool=ev.tool, tool_response=ev.tool_response
+            cfg=cfg,
+            session_id=ev.session_id,
+            tool=ev.tool,
+            tool_response=ev.tool_response,
+            tool_input=ev.tool_input,
+            cwd=ev.cwd,
         )
         return 0
 
@@ -131,6 +140,7 @@ def _cmd_replay(args) -> int:
             rules=rules,
             mode=cfg.mode,
             egress_allowlist=cfg.egress_allowlist,
+            profile=cfg.profile,
         )
         taint_acc.update(ct.acquires)
         was = ev.get("decision", "allow")
@@ -157,10 +167,85 @@ def _cmd_mode(args) -> int:
     return 0
 
 
+def _cmd_profile(args) -> int:
+    from .schema import PROFILES
+
+    cfg = config.Config.load()
+    if args.value:
+        if args.value not in PROFILES:
+            print(f"profile must be one of: {', '.join(PROFILES)}", file=sys.stderr)
+            return 1
+        cfg.profile = args.value
+        cfg.save()
+        print(f"✓ profile set to {cfg.profile}")
+    else:
+        print(cfg.profile)
+    return 0
+
+
+def _cmd_diff(args) -> int:
+    """Reconstruct the file changes an agent made, from captured pre/post images.
+    This is the first payoff of environment capture: not just 'what the agent
+    decided' but 'what the agent changed'."""
+    import difflib
+
+    from . import capture
+
+    events = session.read_events(args.session_id)
+    if not events:
+        print(f"No session '{args.session_id}'.", file=sys.stderr)
+        return 1
+
+    shown = 0
+    pending = None  # (path, pre_blob) awaiting its result event
+    for ev in events:
+        kind = ev.get("event")
+        if kind == EV_TOOL_CALL and ev.get("tool") in ("Write", "Edit", "NotebookEdit"):
+            inp = ev.get("input", {})
+            pending = (inp.get("file_path") or inp.get("path") or "?", ev.get("pre_blob"))
+        elif kind == EV_TOOL_RESULT and pending is not None:
+            path, pre_blob = pending
+            post_blob = ev.get("post_blob")
+            pending = None
+            pre = capture.get_text(pre_blob) or ""
+            post = capture.get_text(post_blob) or ""
+            if pre == post:
+                continue
+            shown += 1
+            diff = difflib.unified_diff(
+                pre.splitlines(), post.splitlines(),
+                fromfile=f"a/{path}", tofile=f"b/{path}", lineterm="",
+            )
+            color = sys.stdout.isatty()
+            for line in diff:
+                if color and line.startswith("+") and not line.startswith("+++"):
+                    print(f"\033[32m{line}\033[0m")
+                elif color and line.startswith("-") and not line.startswith("---"):
+                    print(f"\033[31m{line}\033[0m")
+                else:
+                    print(line)
+            print()
+
+    if shown == 0:
+        print("No captured file changes in this session.")
+        print("(Enable capture in ~/.tracewall/config.json; needs pre+post images.)")
+    return 0
+
+
+def _cmd_proxy(args) -> int:
+    """Run the local egress proxy — socket-level enforcement to complement the
+    hook's pattern detection."""
+    from . import proxy
+
+    proxy.run(port=args.port, host=args.host)
+    return 0
+
+
 def _cmd_status(args) -> int:
     cfg = config.Config.load()
     print(f"home:            {config.home()}")
     print(f"mode:            {cfg.mode}")
+    print(f"profile:         {cfg.profile}")
     print(f"custom rules:    {len(cfg.rules)}")
     print(f"egress allowlist:{cfg.egress_allowlist or ' (empty)'}")
     print(f"sessions:        {len(list(config.sessions_dir().glob('*.jsonl')))}")
@@ -223,9 +308,24 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("session_id")
     pr.set_defaults(func=_cmd_replay)
 
+    pd = sub.add_parser("diff", help="show file changes the agent made (from captured images)")
+    pd.add_argument("session_id")
+    pd.set_defaults(func=_cmd_diff)
+
     pm = sub.add_parser("mode", help="get/set enforcement mode")
     pm.add_argument("value", nargs="?", choices=[MODE_AUDIT, MODE_ENFORCE])
     pm.set_defaults(func=_cmd_mode)
+
+    from .schema import PROFILES
+
+    pp = sub.add_parser("profile", help="get/set strictness level")
+    pp.add_argument("value", nargs="?", choices=list(PROFILES))
+    pp.set_defaults(func=_cmd_profile)
+
+    px = sub.add_parser("proxy", help="run the local egress proxy (socket-level enforcement)")
+    px.add_argument("--port", type=int, default=8899)
+    px.add_argument("--host", default="127.0.0.1")
+    px.set_defaults(func=_cmd_proxy)
 
     sub.add_parser("status", help="show config").set_defaults(func=_cmd_status)
     sub.add_parser("demo", help="simulate a prompt-injection attack").set_defaults(func=_cmd_demo)

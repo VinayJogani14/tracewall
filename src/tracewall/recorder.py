@@ -11,13 +11,15 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from . import session, taint
+from . import capture, session, taint
 from .config import Config
 from .policy import Decision, evaluate, load_rules
 from .schema import (
     EV_SESSION_START,
     EV_TOOL_CALL,
     EV_TOOL_RESULT,
+    TAINT_PRIVATE_DATA,
+    TAINT_UNTRUSTED_CONTENT,
 )
 
 
@@ -59,6 +61,16 @@ def handle_tool_call(
 
     before = taint_before(prior)
     call_taint = taint.analyze(tool, tool_input)
+
+    # Publish the egress gate for the (separate) proxy process: the session is
+    # 'armed' once it holds both private data and untrusted content — the live
+    # lethal-trifecta window during which the proxy denies non-allowlisted
+    # egress even for a tool we never hooked.
+    after = before | call_taint.acquires
+    if write:
+        armed = {TAINT_PRIVATE_DATA, TAINT_UNTRUSTED_CONTENT} <= after
+        session.write_gate(armed=armed, session_id=session_id, allowlist=cfg.egress_allowlist)
+
     decision = evaluate(
         tool=tool,
         raw_input=_raw_input_str(tool_input),
@@ -67,7 +79,15 @@ def handle_tool_call(
         rules=load_rules(cfg.rules),
         mode=cfg.mode,
         egress_allowlist=cfg.egress_allowlist,
+        profile=cfg.profile,
     )
+
+    # Environment capture: snapshot the file a write is about to change, so its
+    # pre-image is on record for diff/replay. Best-effort and scrubbed.
+    pre_blob = None
+    if write and cfg.capture and tool in ("Write", "Edit", "NotebookEdit"):
+        path = tool_input.get("file_path") or tool_input.get("path")
+        pre_blob = capture.snapshot_file(path, cwd)
 
     if write:
         session.append(
@@ -79,11 +99,14 @@ def handle_tool_call(
                 "cwd": cwd,
                 "acquired": sorted(call_taint.acquires),
                 "attempts_egress": call_taint.attempts_egress,
+                "carries_sensitive": call_taint.carries_sensitive,
+                "obfuscated": call_taint.obfuscated,
                 "taint_reasons": call_taint.reasons,
                 "decision": decision.action,
                 "rule": decision.rule,
                 "reason": decision.reason,
                 "trifecta": decision.trifecta,
+                "pre_blob": pre_blob,
             },
             redact=cfg.redact,
         )
@@ -91,13 +114,51 @@ def handle_tool_call(
     return HandledCall(decision=decision, acquired=call_taint.acquires)
 
 
+def _response_text(tool_response) -> str | None:
+    """Extract the textual body from a tool response for capture."""
+    if tool_response is None:
+        return None
+    if isinstance(tool_response, str):
+        return tool_response
+    if isinstance(tool_response, dict):
+        for k in ("content", "output", "stdout", "text", "body", "result"):
+            v = tool_response.get(k)
+            if isinstance(v, str) and v:
+                return v
+    return None
+
+
 def handle_tool_result(
-    *, cfg: Config, session_id: str, tool: str, tool_response, write: bool = True
+    *,
+    cfg: Config,
+    session_id: str,
+    tool: str,
+    tool_response,
+    tool_input: dict | None = None,
+    cwd: str | None = None,
+    write: bool = True,
 ) -> None:
     if not write:
         return
+
+    # Capture the environment the agent observed / produced.
+    post_blob = content_blob = None
+    if cfg.capture:
+        tool_input = tool_input or {}
+        if tool in ("Write", "Edit", "NotebookEdit"):
+            path = tool_input.get("file_path") or tool_input.get("path")
+            post_blob = capture.snapshot_file(path, cwd)
+        elif tool in ("Read", "NotebookRead", "WebFetch", "WebSearch"):
+            content_blob = capture.put_text(_response_text(tool_response))
+
     session.append(
         session_id,
-        {"event": EV_TOOL_RESULT, "tool": tool, "result": tool_response},
+        {
+            "event": EV_TOOL_RESULT,
+            "tool": tool,
+            "result": tool_response,
+            "post_blob": post_blob,
+            "content_blob": content_blob,
+        },
         redact=cfg.redact,
     )

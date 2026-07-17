@@ -31,3 +31,21 @@ DECISION_WARN = "warn"  # audit-mode surrogate for deny (records, but allows)
 # Operating modes.
 MODE_AUDIT = "audit"      # record + evaluate, never block (zero friction)
 MODE_ENFORCE = "enforce"  # actually block denied calls
+
+# Strictness profiles — the "level" a user picks for how much egress to block.
+# They are orthogonal to mode: mode decides *whether* a denial is enforced,
+# profile decides *what counts as* a denial.
+#
+#   standard  block only the full lethal trifecta (private + untrusted + egress).
+#             The safe default: near-zero false positives, blocks the classic
+#             prompt-injection exfiltration path.
+#   strict    additionally block egress that carries private data once the
+#             session has touched untrusted content, and block any single call
+#             that ships a sensitive file straight off the machine.
+#   paranoid  additionally block *any* egress once the session holds private
+#             data at all, whether or not untrusted content was seen. Highest
+#             friction, for shell-access agents run unattended.
+PROFILE_STANDARD = "standard"
+PROFILE_STRICT = "strict"
+PROFILE_PARANOID = "paranoid"
+PROFILES = (PROFILE_STANDARD, PROFILE_STRICT, PROFILE_PARANOID)

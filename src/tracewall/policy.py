@@ -20,6 +20,9 @@ from .schema import (
     DECISION_DENY,
     DECISION_WARN,
     MODE_ENFORCE,
+    PROFILE_PARANOID,
+    PROFILE_STANDARD,
+    PROFILE_STRICT,
     TAINT_EXTERNAL_COMMS,
     TAINT_PRIVATE_DATA,
     TAINT_UNTRUSTED_CONTENT,
@@ -78,12 +81,14 @@ def evaluate(
     rules: list[Rule],
     mode: str,
     egress_allowlist: list[str],
+    profile: str = PROFILE_STANDARD,
 ) -> Decision:
     """Return the policy decision for a single call.
 
     ``taint_before`` is the taint the session already carries; ``call_taint`` is
-    what *this* call acquires/attempts. In ``audit`` mode a would-be deny is
-    downgraded to ``warn`` (recorded, but the call still runs).
+    what *this* call acquires/attempts. ``profile`` selects how aggressively
+    egress is blocked (see schema PROFILE_*). In ``audit`` mode a would-be deny
+    is downgraded to ``warn`` (recorded, but the call still runs).
     """
     def finalize(action: str, rule: str, reason: str, trifecta: bool = False) -> Decision:
         if action == DECISION_DENY and mode != MODE_ENFORCE:
@@ -95,16 +100,45 @@ def evaluate(
         if rule.matches(tool, raw_input):
             return finalize(rule.action, rule.name, f"matched rule '{rule.name}'")
 
-    # 2. The lethal trifecta. If this call attempts external comms and the
-    #    session already holds private data + untrusted content, block it.
-    if call_taint.attempts_egress:
+    # 2. Egress gating. Only relevant if this call tries to leave the machine.
+    if call_taint.attempts_egress and not _egress_allowed(raw_input, egress_allowlist):
         prospective = set(taint_before) | call_taint.acquires | {TAINT_EXTERNAL_COMMS}
-        has_trifecta = {
-            TAINT_PRIVATE_DATA,
-            TAINT_UNTRUSTED_CONTENT,
-            TAINT_EXTERNAL_COMMS,
-        } <= prospective
-        if has_trifecta and not _egress_allowed(raw_input, egress_allowlist):
+        has_private = TAINT_PRIVATE_DATA in prospective
+        has_untrusted = TAINT_UNTRUSTED_CONTENT in prospective
+
+        # A single call that both reads a secret and sends it is a one-shot
+        # exfil — blocked at strict and above regardless of prior taint.
+        if call_taint.carries_sensitive and profile in (PROFILE_STRICT, PROFILE_PARANOID):
+            return finalize(
+                DECISION_DENY,
+                "sensitive-egress",
+                "this call ships a sensitive file straight off the machine",
+                trifecta=True,
+            )
+
+        # paranoid: any egress once the session has touched private data.
+        if profile == PROFILE_PARANOID and has_private:
+            return finalize(
+                DECISION_DENY,
+                "paranoid-egress",
+                "external comms attempted while session holds private data "
+                "(paranoid profile blocks all such egress)",
+                trifecta=True,
+            )
+
+        # strict: egress of private data after any untrusted exposure.
+        if profile == PROFILE_STRICT and has_private and has_untrusted:
+            return finalize(
+                DECISION_DENY,
+                "strict-trifecta",
+                "external comms attempted while session holds private data "
+                "and untrusted content (strict profile)",
+                trifecta=True,
+            )
+
+        # standard (and the baseline for every profile): the full lethal
+        # trifecta. This is the rule a stateless firewall cannot implement.
+        if has_private and has_untrusted:
             return finalize(
                 DECISION_DENY,
                 "lethal-trifecta",

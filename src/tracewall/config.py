@@ -16,11 +16,16 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .schema import MODE_AUDIT
+from .schema import MODE_AUDIT, PROFILE_STANDARD
 
 DEFAULT_CONFIG = {
     # audit = never block (zero friction, v0.1 default). enforce = block denials.
     "mode": MODE_AUDIT,
+    # strictness level: standard | strict | paranoid. See schema PROFILE_*.
+    "profile": PROFILE_STANDARD,
+    # capture file contents / response bodies as content-addressed blobs so
+    # sessions can be diffed and (later) re-executed. Scrubbed like the log.
+    "capture": True,
     # extra deny rules, appended to the built-ins. See policy.Rule.
     "rules": [],
     # domains an agent may always reach even when tainted (egress allowlist).
@@ -45,9 +50,26 @@ def config_path() -> Path:
     return home() / "config.json"
 
 
+def gate_path() -> Path:
+    """State the hook writes and the (separate) proxy process reads: whether the
+    active session is 'armed' (holds private + untrusted data), so the network
+    layer can deny egress during the dangerous window even for a tool we didn't
+    hook. Kept tiny and separate from config so writing it is cheap per-call."""
+    return home() / "gate.json"
+
+
+def blobs_dir() -> Path:
+    """Content-addressed store for captured file contents and tool responses."""
+    d = home() / "blobs"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 @dataclass
 class Config:
     mode: str = MODE_AUDIT
+    profile: str = PROFILE_STANDARD
+    capture: bool = True
     rules: list[dict] = field(default_factory=list)
     egress_allowlist: list[str] = field(default_factory=list)
     redact: list[str] = field(default_factory=lambda: list(DEFAULT_CONFIG["redact"]))
@@ -64,6 +86,8 @@ class Config:
         merged = {**DEFAULT_CONFIG, **data}
         return cls(
             mode=merged["mode"],
+            profile=merged.get("profile", PROFILE_STANDARD),
+            capture=merged.get("capture", True),
             rules=merged.get("rules", []),
             egress_allowlist=merged.get("egress_allowlist", []),
             redact=merged.get("redact", DEFAULT_CONFIG["redact"]),
@@ -75,6 +99,8 @@ class Config:
         path.write_text(json.dumps(
             {
                 "mode": self.mode,
+                "profile": self.profile,
+                "capture": self.capture,
                 "rules": self.rules,
                 "egress_allowlist": self.egress_allowlist,
                 "redact": self.redact,

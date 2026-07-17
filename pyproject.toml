@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tracewall"
-version = "0.1.0"
+version = "0.2.0"
 description = "Flight recorder and firewall for AI agents — record every tool call, track lethal-trifecta taint, block prompt-injection exfiltration."
 readme = "README.md"
 requires-python = ">=3.10"
