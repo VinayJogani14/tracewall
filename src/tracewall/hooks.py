@@ -38,13 +38,31 @@ class HookEvent:
 
     @classmethod
     def parse(cls, payload: dict) -> "HookEvent":
+        # Harness-agnostic: Claude Code uses hook_event_name/tool_name/tool_input,
+        # but other harnesses (Codex, OpenClaw, custom) name these differently.
+        # Accept the common aliases so one `tracewall hook` command serves them
+        # all; the decision/record logic downstream is harness-independent.
+        kind = payload.get("hook_event_name") or payload.get("event") or "PreToolUse"
+        tool = payload.get("tool_name") or payload.get("tool") or payload.get("name") or "unknown"
+        tool_input = (
+            payload.get("tool_input")
+            or payload.get("input")
+            or payload.get("arguments")
+            or {}
+        )
+        session_id = (
+            payload.get("session_id")
+            or payload.get("session")
+            or payload.get("conversation_id")
+            or "unknown"
+        )
         return cls(
-            kind=payload.get("hook_event_name", "unknown"),
-            session_id=str(payload.get("session_id") or "unknown"),
-            tool=payload.get("tool_name", "unknown"),
-            tool_input=payload.get("tool_input") or {},
-            tool_response=payload.get("tool_response"),
-            cwd=payload.get("cwd"),
+            kind=kind,
+            session_id=str(session_id),
+            tool=tool,
+            tool_input=tool_input if isinstance(tool_input, dict) else {"value": tool_input},
+            tool_response=payload.get("tool_response") or payload.get("response") or payload.get("result"),
+            cwd=payload.get("cwd") or payload.get("working_directory"),
             raw=payload,
         )
 

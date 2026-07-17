@@ -128,6 +128,26 @@ def _response_text(tool_response) -> str | None:
     return None
 
 
+def fork_session(orig_id: str, new_id: str, cfg: Config) -> str:
+    """Re-execute a recorded session's decisions under a substituted policy,
+    producing a new session you can diff against the original. No live tool runs
+    — every recorded tool call is re-folded through taint + ``cfg`` (a different
+    profile/mode/ruleset), which is the deterministic, safe half of 'fork with a
+    substitution'. Substituting the *model* or *prompt* requires re-running the
+    agent and is left to harness integration.
+    """
+    for ev in session.read_events(orig_id):
+        if ev.get("event") == EV_TOOL_CALL:
+            handle_tool_call(
+                cfg=cfg,
+                session_id=new_id,
+                tool=ev.get("tool", "unknown"),
+                tool_input=ev.get("input", {}) or {},
+                cwd=ev.get("cwd"),
+            )
+    return new_id
+
+
 def handle_tool_result(
     *,
     cfg: Config,

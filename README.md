@@ -98,6 +98,22 @@ window (once the session holds private data + untrusted content).
 > and tracewall doesn't pretend otherwise. Full OS-level egress lockdown
 > (pf/nftables) is out of scope for a zero-dep, no-root tool.
 
+### One policy for every agent (MCP proxy)
+
+The Claude Code hook governs Claude Code. The [Model Context
+Protocol](https://modelcontextprotocol.io) is the cross-vendor seam — Codex,
+OpenClaw, Cursor, and custom agents all call tools through MCP servers. Put
+tracewall *between* an agent and its MCP servers and one policy governs them all,
+with no harness-specific integration:
+
+```bash
+tracewall mcp-proxy -- python my_mcp_server.py
+```
+
+Every `tools/call` runs through the same taint + policy engine; a blocked call is
+answered with a JSON-RPC error and never reaches the server, and all of it is
+recorded so `show` / `replay` / `diff` work over MCP traffic too.
+
 ## See it work
 
 ```bash
@@ -208,10 +224,15 @@ Claude Code ──PreToolUse──▶ tracewall hook ──▶ taint.analyze()  
 - **v0.2 — hardened enforcement + environment capture.** ✅ This release:
   obfuscation-resistant detection, strictness profiles, the egress proxy, and
   content capture (file pre/post images + response bodies) with `tracewall diff`.
-- **v0.3 — more harnesses.** OpenAI Codex, OpenClaw, and a generic MCP proxy so
-  one policy governs every agent you run.
-- **v0.4 — diff & fork.** Re-run a recorded session against a new model or patched
-  prompt inside a sandboxed copy of its recorded environment.
+- **v0.3 — more harnesses.** ✅ Generic MCP proxy (`tracewall mcp-proxy`) so one
+  policy governs any MCP-speaking agent — Codex, OpenClaw, Cursor, custom — plus
+  a harness-agnostic hook parser.
+- **v0.4 — diff & fork.** ✅ `tracewall fork` re-runs a session under a
+  substituted policy; `tracewall diff` compares two runs; `tracewall restore`
+  reconstructs the recorded file environment into a sandbox.
+- **v0.5 — true re-execution.** Re-run a forked session against a new model or
+  patched prompt *inside* the restored sandbox environment (needs per-harness
+  agent integration).
 
 ## Design notes / prior art
 

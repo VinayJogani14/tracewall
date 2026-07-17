@@ -21,7 +21,8 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from . import config
+from . import config, session
+from .schema import EV_TOOL_CALL, EV_TOOL_RESULT
 from .session import _scrub_value
 
 # Never snapshot a file larger than this (bytes). Agents occasionally touch huge
@@ -57,6 +58,46 @@ def get_text(sha: str | None) -> str | None:
         return path.read_bytes().decode("utf-8", "replace")
     except OSError:
         return None
+
+
+def restore(session_id: str, dest_dir: str) -> list[str]:
+    """Reconstruct the file environment a recorded session saw/produced into a
+    fresh directory — the foundation for sandboxed re-execution (v0.4 fork).
+
+    Writes the *pre-image* of every file the agent wrote (its state before the
+    run) and the content of every file the agent read, under ``dest_dir`` with
+    the original path layout. Returns the list of files written. Nothing here
+    touches the real paths — everything lands inside the sandbox dir.
+    """
+    dest = Path(dest_dir)
+    dest.mkdir(parents=True, exist_ok=True)
+    restored: list[str] = []
+    pending_tool = pending_path = None
+
+    def _write(path_str: str, content: str | None) -> None:
+        if not path_str or content is None:
+            return
+        target = dest / str(path_str).lstrip("/")
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
+            restored.append(str(target))
+        except OSError:
+            pass
+
+    for ev in session.read_events(session_id):
+        kind = ev.get("event")
+        if kind == EV_TOOL_CALL:
+            inp = ev.get("input", {})
+            pending_path = inp.get("file_path") or inp.get("path")
+            pending_tool = ev.get("tool")
+            if pending_tool in ("Write", "Edit", "NotebookEdit"):
+                _write(pending_path, get_text(ev.get("pre_blob")))
+        elif kind == EV_TOOL_RESULT:
+            if pending_tool in ("Read", "NotebookRead") and ev.get("content_blob"):
+                _write(pending_path, get_text(ev.get("content_blob")))
+            pending_tool = pending_path = None
+    return restored
 
 
 def snapshot_file(path_str: str | None, cwd: str | None = None) -> str | None:

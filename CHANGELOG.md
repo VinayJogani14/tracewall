@@ -3,6 +3,36 @@
 All notable changes to tracewall are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] — 2026-07-17
+
+Diff & fork. Re-run a recorded session under a different policy and compare.
+
+### Added
+- **`tracewall fork <id>`** — re-execute a recorded session's decisions under a
+  substituted policy (`--profile` / `--mode`) into a new session, with no live
+  tool runs. The deterministic half of "fork with a substitution"; substituting
+  the model/prompt requires re-running the agent (harness integration, future).
+- **`tracewall diff <a> <b>`** — compare two runs call-by-call, showing which
+  verdicts changed (e.g. original vs. a stricter fork). One-argument `diff` still
+  shows file changes within a session.
+- **`tracewall restore <id> <dir>`** — reconstruct a session's recorded file
+  environment (read contents + write pre-images) into a sandbox directory; the
+  foundation for true sandboxed re-execution.
+
+## [0.3.0] — 2026-07-17
+
+More harnesses. One policy for every agent you run.
+
+### Added
+- **Generic MCP proxy** (`tracewall mcp-proxy -- <server cmd>`) — wraps any
+  upstream MCP server and runs every `tools/call` through the same taint + policy
+  engine, denying blocked calls with a JSON-RPC error. Works with any
+  MCP-speaking agent (Codex, OpenClaw, Cursor, custom) — the cross-vendor seam,
+  with zero harness-specific integration.
+- **Harness-agnostic hook parser** — `tracewall hook` now accepts the common
+  payload aliases (`tool`/`name`, `input`/`arguments`, `event`, …) so it serves
+  non-Claude harnesses too, not just Claude Code's exact schema.
+
 ## [0.2.0] — 2026-07-17
 
 Production hardening plus the two enforcement/replay layers from the roadmap: a

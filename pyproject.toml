@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tracewall"
-version = "0.2.0"
+version = "0.4.0"
 description = "Flight recorder and firewall for AI agents — record every tool call, track lethal-trifecta taint, block prompt-injection exfiltration."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -12,7 +12,7 @@ license = { text = "MIT" }
 authors = [{ name = "Vinay Jogani" }]
 keywords = ["ai", "agents", "security", "firewall", "claude-code", "prompt-injection", "observability"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",

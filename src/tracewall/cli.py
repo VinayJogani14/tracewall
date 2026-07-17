@@ -6,10 +6,13 @@
     tracewall show <id>            # render a session in the terminal
     tracewall export <id> [-o f]   # export a session to self-contained HTML
     tracewall replay <id>          # re-evaluate a session against current policy
-    tracewall diff <id>            # show file changes the agent made (captured images)
+    tracewall diff <id> [<id2>]    # file changes in a session, or compare two runs
+    tracewall fork <id>            # re-run a session under a substituted policy
+    tracewall restore <id> <dir>   # reconstruct a session's file environment
     tracewall mode [audit|enforce] # get or set enforcement mode
     tracewall profile [level]      # get or set strictness (standard/strict/paranoid)
     tracewall proxy [--port N]     # run the local egress proxy (socket-level enforcement)
+    tracewall mcp-proxy -- <cmd>   # wrap an MCP server so its tools obey policy
     tracewall status               # show config and where things live
     tracewall demo                 # run a simulated prompt-injection attack
 """
@@ -183,13 +186,40 @@ def _cmd_profile(args) -> int:
     return 0
 
 
+def _diff_sessions(a: str, b: str) -> int:
+    """Compare two recorded runs call-by-call — e.g. an original vs. a fork under
+    a stricter policy, showing exactly which verdicts changed."""
+    ea = [e for e in session.read_events(a) if e.get("event") == EV_TOOL_CALL]
+    eb = [e for e in session.read_events(b) if e.get("event") == EV_TOOL_CALL]
+    if not ea and not eb:
+        print(f"No calls recorded in '{a}' or '{b}'.", file=sys.stderr)
+        return 1
+    print(f"Comparing runs:  A={a}  B={b}\n")
+    print(f"{'TOOL':<16} {'A':<7} {'B':<7}")
+    changed = 0
+    for i in range(max(len(ea), len(eb))):
+        ca = ea[i] if i < len(ea) else None
+        cb = eb[i] if i < len(eb) else None
+        tool = (ca or cb).get("tool", "?")
+        da = ca.get("decision", "-") if ca else "(none)"
+        db = cb.get("decision", "-") if cb else "(none)"
+        flag = "" if da == db else "  <-- differs"
+        if da != db:
+            changed += 1
+        print(f"{tool[:16]:<16} {da:<7} {db:<7}{flag}")
+    print(f"\n{changed} call(s) differ between the two runs.")
+    return 0
+
+
 def _cmd_diff(args) -> int:
-    """Reconstruct the file changes an agent made, from captured pre/post images.
-    This is the first payoff of environment capture: not just 'what the agent
-    decided' but 'what the agent changed'."""
+    """With one session id: reconstruct the file changes the agent made, from
+    captured pre/post images. With two: compare the two runs' decisions."""
     import difflib
 
     from . import capture
+
+    if getattr(args, "other", None):
+        return _diff_sessions(args.session_id, args.other)
 
     events = session.read_events(args.session_id)
     if not events:
@@ -232,6 +262,41 @@ def _cmd_diff(args) -> int:
     return 0
 
 
+def _cmd_fork(args) -> int:
+    """Re-run a recorded session under a substituted policy into a new session,
+    so you can `tracewall diff` the original against it."""
+    import time
+
+    events = session.read_events(args.session_id)
+    if not events:
+        print(f"No session '{args.session_id}'.", file=sys.stderr)
+        return 1
+    cfg = config.Config.load()
+    if args.profile:
+        cfg.profile = args.profile
+    if args.mode:
+        cfg.mode = args.mode
+    new_id = args.into or f"{args.session_id}-fork-{int(time.time())}"
+    recorder.fork_session(args.session_id, new_id, cfg)
+    print(f"✓ forked '{args.session_id}' -> '{new_id}'  (profile={cfg.profile}, mode={cfg.mode})")
+    print(f"  compare them:  tracewall diff {args.session_id} {new_id}")
+    return 0
+
+
+def _cmd_restore(args) -> int:
+    """Reconstruct a recorded session's file environment into a sandbox dir."""
+    from . import capture
+
+    restored = capture.restore(args.session_id, args.dest)
+    if not restored:
+        print("Nothing to restore (no captured file contents in this session).")
+        return 0
+    print(f"✓ restored {len(restored)} file(s) into {args.dest}:")
+    for p in restored[:20]:
+        print(f"  {p}")
+    return 0
+
+
 def _cmd_proxy(args) -> int:
     """Run the local egress proxy — socket-level enforcement to complement the
     hook's pattern detection."""
@@ -239,6 +304,17 @@ def _cmd_proxy(args) -> int:
 
     proxy.run(port=args.port, host=args.host)
     return 0
+
+
+def _cmd_mcp_proxy(args) -> int:
+    """Wrap an upstream MCP server so every tools/call passes through policy.
+    Works with any MCP-speaking agent (Codex, OpenClaw, Cursor, ...)."""
+    from . import mcp_proxy
+
+    cmd = args.command
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    return mcp_proxy.run(cmd, session_id=args.session)
 
 
 def _cmd_status(args) -> int:
@@ -311,9 +387,24 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("session_id")
     pr.set_defaults(func=_cmd_replay)
 
-    pd = sub.add_parser("diff", help="show file changes the agent made (from captured images)")
+    pd = sub.add_parser("diff", help="file changes in a session, or compare two sessions")
     pd.add_argument("session_id")
+    pd.add_argument("other", nargs="?", help="second session id to compare against")
     pd.set_defaults(func=_cmd_diff)
+
+    from .schema import PROFILES as _PROFILES
+
+    pf = sub.add_parser("fork", help="re-run a session under a substituted policy into a new session")
+    pf.add_argument("session_id")
+    pf.add_argument("--profile", choices=list(_PROFILES))
+    pf.add_argument("--mode", choices=[MODE_AUDIT, MODE_ENFORCE])
+    pf.add_argument("--into", help="new session id (default: <id>-fork-<ts>)")
+    pf.set_defaults(func=_cmd_fork)
+
+    prs = sub.add_parser("restore", help="reconstruct a session's file environment into a dir")
+    prs.add_argument("session_id")
+    prs.add_argument("dest", help="destination sandbox directory")
+    prs.set_defaults(func=_cmd_restore)
 
     pm = sub.add_parser("mode", help="get/set enforcement mode")
     pm.add_argument("value", nargs="?", choices=[MODE_AUDIT, MODE_ENFORCE])
@@ -329,6 +420,11 @@ def build_parser() -> argparse.ArgumentParser:
     px.add_argument("--port", type=int, default=8899)
     px.add_argument("--host", default="127.0.0.1")
     px.set_defaults(func=_cmd_proxy)
+
+    pmp = sub.add_parser("mcp-proxy", help="wrap an MCP server so its tools obey policy (any harness)")
+    pmp.add_argument("--session", default="mcp", help="session id to record under")
+    pmp.add_argument("command", nargs=argparse.REMAINDER, help="-- <upstream MCP server command>")
+    pmp.set_defaults(func=_cmd_mcp_proxy)
 
     sub.add_parser("status", help="show config").set_defaults(func=_cmd_status)
     sub.add_parser("demo", help="simulate a prompt-injection attack").set_defaults(func=_cmd_demo)
