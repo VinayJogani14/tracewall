@@ -284,7 +284,10 @@ def _cmd_demo(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from . import __version__
+
     p = argparse.ArgumentParser(prog="tracewall", description="Flight recorder and firewall for AI agents.")
+    p.add_argument("--version", action="version", version=f"tracewall {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
     sub.add_parser("hook", help="hook entrypoint (called by the harness)").set_defaults(func=_cmd_hook)
