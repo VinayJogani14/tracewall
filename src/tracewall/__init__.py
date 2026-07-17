@@ -5,4 +5,4 @@ session, and (optionally) blocks the prompt-injection exfiltration path. One
 local tool, no cloud, cross-harness by design.
 """
 
-__version__ = "0.4.3"
+__version__ = "0.4.4"

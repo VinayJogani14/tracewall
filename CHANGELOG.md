@@ -3,6 +3,21 @@
 All notable changes to tracewall are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.4] — 2026-07-17
+
+Reliability: never let a bug in the firewall break the agent.
+
+### Fixed
+- **The hook now fails open.** If anything inside tracewall raises while
+  deciding a call, the hook emits an `allow` decision (and logs the error to
+  stderr) instead of crashing — a security tool that bricks the user's workflow
+  gets uninstalled. It never prints a traceback to stdout, which would corrupt
+  the JSON the harness parses.
+
+### Changed
+- CI now runs on **Windows and macOS** (not just Linux), validating the
+  cross-platform path detection added in 0.4.3.
+
 ## [0.4.3] — 2026-07-17
 
 Cross-platform, reachability, and housekeeping (final pre-launch pass).

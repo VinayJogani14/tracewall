@@ -47,7 +47,23 @@ from .taint import analyze
 
 def _cmd_hook(args) -> int:
     """Entry point invoked by the harness. Reads a JSON event on stdin, records
-    it, and (for PreToolUse) prints an allow/deny decision on stdout."""
+    it, and (for PreToolUse) prints an allow/deny decision on stdout.
+
+    Fails OPEN: if anything inside tracewall raises, we emit an allow decision so
+    a bug in the firewall can never break the user's agent. The error goes to
+    stderr, never a traceback to stdout (which would corrupt the JSON the harness
+    parses). A security tool that bricks the workflow gets uninstalled.
+    """
+    try:
+        return _run_hook()
+    except Exception as exc:  # noqa: BLE001 - deliberately catch-all; fail open
+        print(f"[tracewall] internal error, allowing call: {exc}", file=sys.stderr)
+        from .schema import DECISION_ALLOW
+        print(json.dumps(pretooluse_output(DECISION_ALLOW, "[tracewall] internal error (fail-open)")))
+        return 0
+
+
+def _run_hook() -> int:
     cfg = config.Config.load()
     payload = read_stdin(sys.stdin)
     if not payload:
